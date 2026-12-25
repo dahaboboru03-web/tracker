@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Countdown Tracker</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #0f172a; color: #f1f5f9; padding: 24px; min-height: 100vh; }
+.container { max-width: 1000px; margin: 0 auto; }
+.grid { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+@media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+h1 { font-size: 1.5rem; margin-bottom: 16px; color: #38bdf8; letter-spacing: 0.5px; text-align: center; }
+.card { background: #1e293b; border-radius: 12px; padding: 20px; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.3); border: 1px solid #334155; }
+.card:not(:last-child) { margin-bottom: 12px; }
+.event-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.event-name { font-size: 1.125rem; font-weight: 600; color: #e2e8f0; flex: 1; }
+.timer { font-size: 1.5rem; font-variant-numeric: tabular-nums; font-weight: 700; color: #22d3ee; margin-top: 8px; }
+.timer .unit { font-size: 0.875rem; font-weight: 500; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-left: 4px; }
+.timer.expired .value { color: #f87171; }
+.actions { display: flex; gap: 8px; margin-top: 12px; }
+button { cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px; font-size: 0.875rem; font-weight: 600; color: #fff; transition: transform 0.1s, opacity 0.2s; }
+button:active { transform: scale(0.97); }
+.btn-add { background: #2563eb; width: 100%; padding: 12px; margin-top: 16px; }
+.btn-add:hover { background: #3b82f6; }
+.btn-save { background: #16a34a; flex: 1; }
+.btn-save:hover { background: #22c55e; }
+.btn-cancel { background: #64748b; flex: 1; }
+.btn-cancel:hover { background: #94a3b8; }
+.btn-edit { background: #2563eb; }
+.btn-edit:hover { background: #3b82f6; }
+.btn-delete { background: #dc2626; }
+.btn-delete:hover { background: #ef4444; }
+input, select { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #f1f5f9; font-size: 1rem; margin-bottom: 10px; }
+input:focus { outline: 2px solid #38bdf8; border-color: transparent; }
+.edit-mode { display: none; }
+.edit-mode.active { display: block; }
+.view-mode { display: block; }
+.view-mode.hidden { display: none; }
+.empty { text-align: center; color: #94a3b8; padding: 40px 16px; font-size: 0.95rem; }
+.empty b { color: #60a5fa; }
+.storage-note { font-size: 0.8rem; color: #64748b; text-align: center; margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+<h1>Countdown Tracker</h1>
+<button id="btn-enable-audio" style="margin-bottom:12px;padding:8px 14px;border-radius:8px;border:none;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer;">Enable Audio Alarms</button>
+<button id="btn-stop-sound" style="display:none;margin-bottom:12px;padding:8px 14px;border-radius:8px;border:none;background:#ef4444;color:#fff;font-weight:600;cursor:pointer;">Stop Sound</button>
+<div class="grid">
+<div class="card" id="form-card">
+<div class="view-mode" id="add-view">
+<div class="event-header"><span class="event-name">Add New Event</span></div>
+<input type="text" id="in-name" placeholder="Event name (e.g. Wedding)">
+<input type="datetime-local" id="in-date">
+<input type="file" id="in-sound" accept="audio/*">
+<div class="actions"><button class="btn-add" id="btn-add">Add Event</button></div>
+</div>
+<div class="edit-mode" id="edit-view">
+<div class="event-header"><span class="event-name">Edit Event</span></div>
+<input type="text" id="in-edit-name">
+<input type="datetime-local" id="in-edit-date">
+<input type="file" id="in-edit-sound" accept="audio/*">
+<span id="edit-sound-info" style="font-size:0.8rem;color:#94a3b8;display:block;margin-bottom:4px;"></span>
+<input type="hidden" id="in-edit-id">
+<div class="actions"><button class="btn-save" id="btn-save">Save</button><button class="btn-cancel" id="btn-cancel">Cancel</button><button class="btn-delete" id="btn-clear-sound" style="background:#dc2626;margin-left:8px;">Clear Sound</button></div>
+</div>
+</div>
+<div id="list" class="list"></div>
+</div>
+<p class="storage-note">Events saved to your browser automatically.</p>
+</div>
+<script>
+const STORAGE_KEY = 'countdown_events_v1';
+const listEl = document.getElementById('list');
+const formCard = document.getElementById('form-card');
+const addView = document.getElementById('add-view');
+const editView = document.getElementById('edit-view');
+const inName = document.getElementById('in-name');
+const inDate = document.getElementById('in-date');
+const inSound = document.getElementById('in-sound');
+const btnAdd = document.getElementById('btn-add');
+const inEditName = document.getElementById('in-edit-name');
+const inEditDate = document.getElementById('in-edit-date');
+const inEditSound = document.getElementById('in-edit-sound');
+const inEditId = document.getElementById('in-edit-id');
+const btnSave = document.getElementById('btn-save');
+const btnCancel = document.getElementById('btn-cancel');
+const btnClearSound = document.getElementById('btn-clear-sound');
+
+let events = load();
+var notifiedEvents = new Set();
+
+function load() {
+try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; }
+}
+function save() {
+try {
+localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
+} catch (e) {
+if (e.name === 'QuotaExceededError') {
+alert('Browser storage is full. Delete some events to add more.');
+} else {
+console.error(e);
+}
+}
+render();
+}
+
+function escapeHtml(s) {
+const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+return String(s).replace(/[&<>"']/g, function(c) { return map[c]; });
+}
+
+function addEvent() {
+const name = inName.value.trim();
+const date = inDate.value;
+if (!name || !date) return alert('Please enter a name and a date.');
+if (inSound.files && inSound.files[0]) {
+var reader = new FileReader();
+reader.onload = function(e) {
+events.push({ id: Date.now(), name: name, date: date, sound: { data: e.target.result, name: inSound.files[0].name } });
+inName.value = ''; inDate.value = ''; inSound.value = '';
+save();
+};
+reader.readAsDataURL(inSound.files[0]);
+} else {
+events.push({ id: Date.now(), name: name, date: date, sound: null });
+inName.value = ''; inDate.value = ''; inSound.value = '';
+save();
+}
+}
+
+function editEvent(id) {
+const ev = events.find(function(e) { return e.id === id; });
+if (!ev) return;
+inEditId.value = id;
+inEditName.value = ev.name;
+inEditDate.value = ev.date;
+var info = document.getElementById('edit-sound-info');
+if (ev.sound) {
+var sname = typeof ev.sound === 'object' ? ev.sound.name : 'Custom alarm';
+info.textContent = 'Custom alarm set: ' + sname;
+} else {
+info.textContent = 'No custom alarm';
+}
+addView.classList.add('hidden');
+editView.classList.add('active');
+}
+
+function saveEdit() {
+const id = Number(inEditId.value);
+const name = inEditName.value.trim();
+const date = inEditDate.value;
+if (!name || !date) return alert('Please enter a name and a date.');
+const ev = events.find(function(e) { return e.id === id; });
+if (ev) {
+ev.name = name;
+ev.date = date;
+if (inEditSound.files && inEditSound.files[0]) {
+var reader = new FileReader();
+reader.onload = function(e) {
+ev.sound = { data: e.target.result, name: inEditSound.files[0].name };
+if (new Date(date) > Date.now()) notifiedEvents.delete(id);
+save();
+};
+reader.readAsDataURL(inEditSound.files[0]);
+} else {
+if (new Date(date) > Date.now()) notifiedEvents.delete(id);
+save();
+}
+}
+inEditId.value = ''; inEditName.value = ''; inEditDate.value = ''; inEditSound.value = '';
+addView.classList.remove('hidden');
+editView.classList.remove('active');
+}
+
+function cancelEdit() {
+inEditId.value = ''; inEditName.value = ''; inEditDate.value = ''; inEditSound.value = '';
+document.getElementById('edit-sound-info').textContent = 'No custom alarm';
+addView.classList.remove('hidden');
+editView.classList.remove('active');
+}
+
+function clearSound() {
+inEditSound.value = '';
+document.getElementById('edit-sound-info').textContent = 'No custom alarm';
+const id = Number(inEditId.value);
+const ev = events.find(function(e) { return e.id === id; });
+if (ev) ev.sound = null;
+save();
+}
+
+function deleteEvent(id) {
+if (!confirm('Delete this countdown?')) return;
+events = events.filter(function(e) { return e.id !== id; });
+notifiedEvents.delete(id);
+save();
+}
+
+function formatTime(ms) {
+const total = Math.max(0, Math.floor(ms / 1000));
+const d = Math.floor(total / 86400);
+const h = Math.floor((total % 86400) / 3600);
+const m = Math.floor((total % 3600) / 60);
+const s = total % 60;
+return { d: d, h: h, m: m, s: s, expired: ms <= 0 };
+}
+
+var audioCtx = null;
+var audioReady = false;
+var currentAudio = null;
+function ensureAudio() {
+if (audioReady) {
+var btn = document.getElementById('btn-enable-audio');
+if (btn) btn.style.display = 'none';
+return true;
+}
+try {
+if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+if (audioCtx && audioCtx.state === 'suspended') {
+audioCtx.resume();
+}
+audioReady = true;
+var btn = document.getElementById('btn-enable-audio');
+if (btn) btn.style.display = 'none';
+return true;
+} catch (e) {
+audioReady = false;
+return false;
+}
+}
+document.addEventListener('click', ensureAudio);
+document.addEventListener('keydown', ensureAudio);
+
+function stopSound() {
+if (currentAudio) {
+currentAudio.pause();
+currentAudio.currentTime = 0;
+currentAudio = null;
+}
+var btn = document.getElementById('btn-stop-sound');
+if (btn) btn.style.display = 'none';
+}
+
+function beep() {
+try {
+if (!ensureAudio() || !audioCtx) return;
+var osc = audioCtx.createOscillator();
+var gain = audioCtx.createGain();
+osc.connect(gain);
+gain.connect(audioCtx.destination);
+osc.type = 'sine';
+osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.6);
+gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.8);
+osc.start(audioCtx.currentTime);
+osc.stop(audioCtx.currentTime + 0.8);
+} catch (e) {}
+}
+
+function requestNotify() {
+if ('Notification' in window && Notification.permission === 'default') {
+Notification.requestPermission();
+}
+}
+
+function notifyEvent(ev) {
+if ('Notification' in window && Notification.permission === 'granted') {
+new Notification(ev.name + ' has arrived!', { body: 'The countdown for ' + ev.name + ' has reached zero.', icon: '' });
+}
+if (audioReady && ev.sound) {
+try {
+var snd = typeof ev.sound === 'object' ? ev.sound.data : ev.sound;
+var audio = new Audio(snd);
+currentAudio = audio;
+var sbtn = document.getElementById('btn-stop-sound');
+if (sbtn) sbtn.style.display = 'block';
+audio.play().catch(function() { beep(); currentAudio = null; if (sbtn) sbtn.style.display = 'none'; });
+audio.onended = function() { currentAudio = null; if (sbtn) sbtn.style.display = 'none'; };
+} catch (e) { beep(); }
+} else {
+beep();
+}
+}
+
+function render() {
+listEl.innerHTML = '';
+if (events.length === 0) {
+listEl.innerHTML = '<div class="empty"><b>No events yet.</b> Add one above to start tracking.</div>';
+return;
+}
+const now = Date.now();
+events.slice().sort(function(a, b) { return new Date(a.date) - new Date(b.date); }).forEach(function(ev) {
+const ms = new Date(ev.date) - now;
+const t = formatTime(ms);
+var card = document.createElement('div');
+card.className = 'card';
+card.innerHTML = '<div class="event-header view-mode" id="view-' + ev.id + '">' +
+'<span class="event-name">' + escapeHtml(ev.name) + '</span>' +
+'<div style="display:flex;gap:8px;align-items:center;">' +
+'<button class="btn-edit" onclick="app.edit(' + ev.id + ')">Edit</button>' +
+'<button class="btn-delete" onclick="app.del(' + ev.id + ')">Delete</button>' +
+'</div>' +
+'</div>' +
+'<div class="timer ' + (t.expired ? 'expired' : '') + '" id="timer-' + ev.id + '">' +
+'<span class="value">' + t.d + '</span><span class="unit">days</span>' +
+'<span class="value">' + String(t.h).padStart(2,'0') + '</span><span class="unit">hrs</span>' +
+'<span class="value">' + String(t.m).padStart(2,'0') + '</span><span class="unit">min</span>' +
+'<span class="value">' + String(t.s).padStart(2,'0') + '</span><span class="unit">sec</span>' +
+'</div>' +
+'<div class="edit-mode" id="edit-' + ev.id + '">' +
+'<input type="text" value="' + escapeHtml(ev.name) + '" onchange="app.editName(' + ev.id + ', this.value)">' +
+'<input type="datetime-local" value="' + ev.date + '" onchange="app.editDate(' + ev.id + ', this.value)">' +
+'<div class="actions"><button class="btn-cancel" onclick="app.closeEdit(' + ev.id + ')">Done</button></div>' +
+'</div>';
+listEl.appendChild(card);
+var timerEl = card.querySelector('#timer-' + ev.id);
+var editEl = card.querySelector('#edit-' + ev.id);
+var notified = notifiedEvents.has(ev.id);
+if (t.expired && notified) {
+timerEl.innerHTML = '<span class="value" style="color:#f87171">Event passed</span>';
+} else {
+function tick() {
+var ms2 = new Date(ev.date) - Date.now();
+var t2 = formatTime(ms2);
+timerEl.querySelectorAll('.value').forEach(function(el, i) {
+var vals = [t2.d, String(t2.h).padStart(2,'0'), String(t2.m).padStart(2,'0'), String(t2.s).padStart(2,'0')];
+el.textContent = vals[i];
+});
+timerEl.classList.toggle('expired', t2.expired);
+if (t2.expired && !notified) {
+notified = true;
+notifiedEvents.add(ev.id);
+timerEl.innerHTML = '<span class="value" style="color:#f87171">Event passed</span>';
+notifyEvent(ev);
+clearInterval(int);
+}
+}
+var int = setInterval(tick, 1000);
+tick();
+}
+});
+}
+
+window.app = { edit: editEvent, del: deleteEvent, closeEdit: cancelEdit, editName: function(id, v) { var e = events.find(function(x) { return x.id === id; }); if (e) e.name = v; save(); }, editDate: function(id, v) { var e = events.find(function(x) { return x.id === id; }); if (e) e.date = v; save(); } };
+
+btnAdd.addEventListener('click', addEvent);
+btnSave.addEventListener('click', saveEdit);
+btnCancel.addEventListener('click', cancelEdit);
+btnClearSound.addEventListener('click', clearSound);
+document.getElementById('btn-enable-audio').addEventListener('click', ensureAudio);
+document.getElementById('btn-stop-sound').addEventListener('click', stopSound);
+
+render();
+requestNotify();
+setInterval(render, 60000);
+</script>
+</body>
+</html>
